@@ -5,7 +5,7 @@ __pycache__/
 models/*.pkl
 models/*.keras
 runs/
-results/
+results/optuna.db
 data/
 models/
 notebooks/models/

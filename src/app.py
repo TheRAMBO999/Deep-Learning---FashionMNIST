@@ -1,76 +1,79 @@
 import gradio as gr
-import joblib
-import numpy as np
-import tensorflow as tf
-from PIL import Image
-from skimage.feature import hog
 
-from .config import CLASS_NAMES, LATENT_DIM, MODEL_DIR
+from .agent import run_assistant
+from .config import CLASS_NAMES
 from .rag import RAGServiceError, ask_question
+from .services import (
+    format_prediction,
+    generate_array,
+    pil_to_array,
+    predict_array,
+)
 
 
-svm_model = joblib.load(MODEL_DIR / "svm_model.pkl")
-cnn_model = tf.keras.models.load_model(MODEL_DIR / "cnn_model.keras")
-decoder = tf.keras.models.load_model(MODEL_DIR / "cvae_decoder.keras")
+def assistant(text, image, invert):
+    answer, generated, used = run_assistant(text, image, invert)
+    return answer, generated, ", ".join(used)
 
 
-def classify_image(image):
-    image = image.convert("L").resize((28, 28))
-    image_array = np.array(image)
-
-    features = hog(
-        image_array,
-        orientations=9,
-        pixels_per_cell=(4, 4),
-        cells_per_block=(2, 2),
-        block_norm="L2-Hys",
-    )
-    svm_prediction = svm_model.predict(features.reshape(1, -1))[0]
-
-    probabilities = cnn_model.predict(
-        image_array.reshape(1, 28, 28, 1),
-        verbose=0,
-    )[0]
-    cnn_prediction = int(np.argmax(probabilities))
-    disagreement = ""
-    if svm_prediction != cnn_prediction:
-        disagreement = (
-            "\nWarning: SVM and CNN disagree; treat this prediction as uncertain."
-        )
-
-    return (
-        f"SVM Prediction: {CLASS_NAMES[svm_prediction]}\n"
-        f"CNN Prediction: {CLASS_NAMES[cnn_prediction]}\n"
-        f"CNN Confidence: {probabilities[cnn_prediction]:.2%}"
-        f"{disagreement}"
-    )
+def classify_image(image, invert):
+    if image is None:
+        raise gr.Error("Please upload an image.")
+    prediction = predict_array(pil_to_array(image, invert))
+    return format_prediction(prediction)
 
 
 def generate_image(class_name):
-    class_id = CLASS_NAMES.index(class_name)
-    noise = np.random.normal(size=(1, LATENT_DIM)).astype("float32")
-    label = tf.keras.utils.to_categorical([class_id], 10).astype("float32")
-    generated = decoder.predict([noise, label], verbose=0)
-    return (generated[0, :, :, 0] * 255).astype("uint8")
+    array = generate_array(class_name)
+    prediction = predict_array(array)
+    prompt = f"Class: {class_name}"
+    return prompt, array, format_prediction(prediction)
 
 
 def answer_question(question):
     try:
         return ask_question(question)
-    except RAGServiceError as error:
+    except (RAGServiceError, ValueError) as error:
         raise gr.Error(str(error)) from error
 
 
 with gr.Blocks() as demo:
     gr.Markdown("# Fashion-MNIST Intelligent Multimodal Assistant")
 
+    with gr.Tab("Assistant"):
+        gr.Markdown(
+            "Enter a request and/or upload an image. The assistant selects the "
+            "tools (classification, generation, knowledge base) itself."
+        )
+        assistant_text = gr.Textbox(
+            label="Request",
+            placeholder=(
+                "e.g. Classify this image and explain why it could be "
+                "confused with a coat"
+            ),
+        )
+        assistant_image = gr.Image(type="pil", label="Optional image")
+        assistant_invert = gr.Checkbox(label="Invert image (light background)")
+        assistant_button = gr.Button("Run")
+        assistant_answer = gr.Textbox(label="Answer", lines=8)
+        assistant_generated = gr.Image(label="Generated image")
+        assistant_tools = gr.Textbox(label="Tools used")
+        assistant_button.click(
+            assistant,
+            inputs=[assistant_text, assistant_image, assistant_invert],
+            outputs=[assistant_answer, assistant_generated, assistant_tools],
+        )
+
     with gr.Tab("Image Classification"):
         input_image = gr.Image(type="pil", label="Upload Fashion Image")
+        invert_box = gr.Checkbox(label="Invert image (light background)")
         classify_button = gr.Button("Classify Image")
-        classification_output = gr.Textbox(label="Classification Results")
+        classification_output = gr.Textbox(
+            label="Classification Results", lines=5
+        )
         classify_button.click(
             classify_image,
-            inputs=input_image,
+            inputs=[input_image, invert_box],
             outputs=classification_output,
         )
 
@@ -80,18 +83,20 @@ with gr.Blocks() as demo:
             value="Sneaker",
             label="Select Fashion Class",
         )
-        generate_button = gr.Button("Generate Image")
+        generate_button = gr.Button("Generate and Classify")
+        prompt_output = gr.Textbox(label="Generation prompt")
         generated_output = gr.Image(label="Generated Image")
+        generated_prediction = gr.Textbox(label="Predictions", lines=5)
         generate_button.click(
             generate_image,
             inputs=class_dropdown,
-            outputs=generated_output,
+            outputs=[prompt_output, generated_output, generated_prediction],
         )
 
     with gr.Tab("RAG Question Answering"):
         question_input = gr.Textbox(label="Ask a Fashion Question")
         ask_button = gr.Button("Ask")
-        answer_output = gr.Textbox(label="LLM Answer", lines=6)
+        answer_output = gr.Textbox(label="LLM Answer", lines=8)
         ask_button.click(
             answer_question,
             inputs=question_input,
