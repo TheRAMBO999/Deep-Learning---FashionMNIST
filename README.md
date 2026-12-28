@@ -1,110 +1,173 @@
 # Fashion-MNIST Intelligent Multimodal Assistant
 
-This project explores Fashion-MNIST with a HOG+SVM classifier, a CNN, a
-conditional variational autoencoder (CVAE), and a local RAG assistant.
+An implementation of the **IG.3513 Advanced Deep Learning** project. The
+project combines Fashion-MNIST classification, conditional image generation,
+and knowledge-based question answering in one application.
 
-## Structure
+## Project components
 
-- `notebooks/` contains the original exploratory Colab notebook.
-- `src/` contains reusable data, training, RAG, and app code.
-- `models/` stores trained model artifacts (generated, not committed).
-- `data/` stores generated local data such as the RAG vector database.
-- `runs/` is reserved for reports and training outputs.
-- `train.py` provides a single entry point for model training.
+- **HOG + SVM:** traditional machine-learning baseline using histogram of
+  oriented gradients features and an RBF support-vector classifier.
+- **CNN:** deep-learning classifier with convolutional blocks and Optuna
+  hyperparameter tuning.
+- **Conditional VAE:** generates Fashion-MNIST-style images for a selected
+  clothing class.
+- **RAG assistant:** retrieves relevant information from local documents and
+  generates answers with Ollama.
+- **Gradio interface:** provides classification, generation, RAG question
+  answering, and an integrated assistant.
+
+## Results
+
+Both supervised classifiers were evaluated on the same held-out test set of
+10,000 Fashion-MNIST images.
+
+| Model | Test accuracy | Macro precision | Macro recall | Macro F1 |
+|---|---:|---:|---:|---:|
+| HOG + SVM | 91.38% | 91.36% | 91.38% | 91.36% |
+| Tuned CNN | 93.48% | 93.64% | 93.48% | 93.53% |
+
+The CNN architecture and training parameters are optimized with Optuna. The
+selected run is recorded in `results/cnn_metrics.json` and
+`results/optuna_best_params.json`.
+
+## Repository structure
+
+- `notebooks/fashion_mnist_experiments.ipynb` - interactive EDA, evaluation,
+  scenarios, and complete Gradio application.
+- `src/tuning.py` - Optuna hyperparameter search.
+- `src/train_svm.py` - trains the HOG + SVM baseline.
+- `src/train_cnn.py` - trains the final CNN with the Optuna parameters.
+- `src/train_cvae.py` - trains and saves the conditional VAE.
+- `src/app.py` - launches the Gradio application.
+- `src/rag.py` - builds and queries the local document vector database.
+- `src/model_files.py` - downloads models from Google Drive when missing.
+- `models/` - trained model artifacts.
+- `knowledge_base/` - source documents used by the RAG assistant.
+- `results/` - training histories, tuning results, and CNN metrics.
+- `data/` - local dataset cache and RAG vector database.
+
+Model and result artifacts are generated locally and excluded from Git by
+`.gitignore`.
 
 ## Setup
 
-```bash
+### Local environment
+
+Windows:
+
+```powershell
 python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
+.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
 
-## Prepare the dataset
+### Prepare the dataset
 
-Download Fashion-MNIST once and store it locally in `data/`:
+Download Fashion-MNIST and create the local cache:
 
 ```bash
 python src/data.py
 ```
 
-This creates `data/fashion_mnist.npz`. The training scripts call
-`load_fashion_mnist()` and reuse this file automatically; they only download it
-again if it is missing.
+This creates `data/fashion_mnist.npz`. Training scripts reuse the cache and
+download the dataset only if it is missing.
 
-## Train
+## Train the models
 
-Run the Optuna search first so the final CNN can load the selected parameters:
+Run the CNN hyperparameter search first:
 
 ```bash
 python src/tuning.py --trials 30 --epochs 20 --timeout-min 120
-python train.py cnn
 ```
 
-The final CNN training runs for up to 40 epochs and uses early stopping on
-validation loss (patience 4), restoring the best validation weights.
+The Optuna study is stored in `results/optuna.db` and resumes after
+interruption. The best parameters and trial summary are written to
+`results/`. This command tunes the CNN but does not save the final model.
 
-To disable the tuning time limit while keeping the 30-trial limit, use
-`python src/tuning.py --trials 30 --epochs 20 --no-timeout`.
+To keep the 30-trial limit while disabling the time limit:
 
-Then train the other models as needed:
+```bash
+python src/tuning.py --trials 30 --epochs 20 --no-timeout
+```
+
+Train the individual models:
 
 ```bash
 python train.py svm
+python train.py cnn
 python train.py cvae
-# or train all three:
+```
+
+Or train all three:
+
+```bash
 python train.py all
 ```
 
-`python train.py all` also requires the Optuna search to have completed first.
+`python train.py all` and `python train.py cnn` require the Optuna search to
+have completed first. The final CNN trains for up to 40 epochs with early
+stopping on validation loss and restores the best weights.
 
-## Tune CNN hyperparameters
+## Run the notebook
 
-Run the Optuna search from the repository root:
+Open `notebooks/fashion_mnist_experiments.ipynb` in Google Colab or Jupyter.
 
-```bash
-python src/tuning.py --trials 30 --epochs 20 --timeout-min 120
-```
+In Colab, the notebook mounts Google Drive, downloads missing trained models,
+and loads:
 
-The study is stored in `results/optuna.db` and can resume when rerun with the
-same settings. Best parameters and trial results are written to `results/`.
-This script tunes parameters but does not train or save the final CNN model.
+- `svm_model.pkl`
+- `cnn_model.keras`
+- `cvae_encoder.keras`
+- `cvae_decoder.keras`
+
+For the application, trained models must exist in `models/`. They can be
+created by running the training scripts or downloaded automatically by
+`src/model_files.py` when the configured Google Drive files are available.
 
 ## Run the application
 
-Start Ollama (run `ollama serve` in a separate WSL terminal if it is not already
-running) and make sure `llama3.1` and `nomic-embed-text` are available:
+Install and start Ollama:
 
 ```bash
 ollama pull llama3.1
 ollama pull nomic-embed-text
+ollama serve
+```
+
+In a second terminal, start the Gradio app:
+
+```bash
 python -m src.app
 ```
 
-The RAG assistant recursively indexes `.txt`, `.md`, and text-extractable `.pdf`
-files under `knowledge_base/`. It creates or reuses a persistent index in
-`data/fashion_chroma/`; restart the app after changing knowledge-base files.
-PDF pages without extractable text are skipped with a warning (OCR is not
-performed).
+The application requires:
 
-To measure a relevance cutoff before enabling it, run this benchmark with
-Ollama available:
+- `models/svm_model.pkl`
+- `models/cnn_model.keras`
+- `models/cvae_encoder.keras`
+- `models/cvae_decoder.keras`
+
+## RAG knowledge base
+
+The RAG assistant recursively indexes text-extractable `.txt`, `.md`, and
+`.pdf` files under `knowledge_base/`. It stores or reuses a persistent
+Chroma index in `data/fashion_chroma/`.
+
+Restart the application after changing knowledge-base files. PDF pages without
+extractable text are skipped; OCR is not performed.
+
+To measure a retrieval relevance cutoff:
 
 ```bash
 python -m src.evaluate_rag_relevance
 ```
 
-Review the retrieved passages and distance ranges, then set the measured
-`RAG_MAX_DISTANCE` environment variable before starting the app. With no
-measured cutoff configured, retrieval is unfiltered.
+Set the measured cutoff before starting the app:
 
-In WSL, replace the placeholder with the numeric value selected from the
-benchmark output:
-
-```bash
-export RAG_MAX_DISTANCE="replace-with-measured-value"
+```powershell
+$env:RAG_MAX_DISTANCE="replace-with-measured-value"
 python -m src.app
 ```
 
-The Gradio app requires the trained `svm_model.pkl`, `cnn_model.keras`, and
-`cvae_decoder.keras` files in `models/`.
+Without `RAG_MAX_DISTANCE`, retrieved documents are not filtered by distance.
