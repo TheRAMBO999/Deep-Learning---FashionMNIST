@@ -1,0 +1,14 @@
+{
+  "optimizer": "sgd",
+  "batch_size": 64,
+  "dropout": 0.32592480902715626,
+  "weight_decay": 2.2947226961710326e-05,
+  "n_blocks": 3,
+  "conv_per_block": 3,
+  "base_filters": 64,
+  "dense_units": 256,
+  "augment": false,
+  "lr": 0.033048370735236324,
+  "best_epoch": 16,
+  "val_accuracy": 0.9433333277702332
+}
