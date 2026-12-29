@@ -1,6 +1,7 @@
 __pycache__/
 *.py[cod]
 .venv/
+.venv-wsl/
 .env/
 models/*.pkl
 models/*.keras

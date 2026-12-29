@@ -17,6 +17,7 @@ ORDER = {"classify_uploaded_image": 0, "generate_and_classify": 0,
          "ask_knowledge_base": 1}
 
 
+
 def make_tools(ctx):
     @tool
     def classify_uploaded_image() -> str:
@@ -26,16 +27,19 @@ def make_tools(ctx):
         ctx["pred"] = predict_array(pil_to_array(ctx["upload"], ctx["invert"]))
         return format_prediction(ctx["pred"])
 
-    @tool
     def generate_and_classify(class_name: str) -> str:
-        """Generate an image of a clothing class and classify it.
-        class_name must be one of: """ + ", ".join(CLASS_NAMES) + """."""
         if class_name not in CLASS_NAMES:
             return f"Unknown class '{class_name}'. Choose from: {CLASS_NAMES}"
         arr = generate_array(class_name)
         ctx["generated"] = arr
         ctx["pred"] = predict_array(arr)
         return (f"Requested class: {class_name}\n" + format_prediction(ctx["pred"]))
+
+    generate_and_classify.__doc__ = (
+        "Generate an image of a clothing class and classify it. "
+        "class_name must be one of: " + ", ".join(CLASS_NAMES) + "."
+    )
+    generate_and_classify = tool(generate_and_classify)
 
     @tool
     def ask_knowledge_base(question: str) -> str:
@@ -45,7 +49,6 @@ def make_tools(ctx):
         return ask_question(question)
 
     return [classify_uploaded_image, generate_and_classify, ask_knowledge_base]
-
 
 def run_assistant(text, image, invert=False):
     ctx = {"upload": image, "invert": invert, "pred": None, "generated": None}
@@ -59,8 +62,11 @@ def run_assistant(text, image, invert=False):
         calls = [("classify_uploaded_image", {})]
     else:
         hint = " [An image is uploaded.]" if image is not None else ""
-        msg = _llm.bind_tools(tools).invoke(
-            [SystemMessage(SYSTEM), HumanMessage(text + hint)])
+        try:
+            msg = _llm.bind_tools(tools).invoke(
+                [SystemMessage(SYSTEM), HumanMessage(text + hint)])
+        except Exception as error:
+            return f"Could not reach the language model: {error}", None, []
         calls = [(c["name"], c["args"]) for c in msg.tool_calls]
         if not calls:
             calls = [("ask_knowledge_base", {"question": text})]
